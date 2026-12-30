@@ -41,6 +41,22 @@ function canonicalizePath(targetPath: string): string {
     return resolved;
 }
 
+function wrapBackupPermissionError(err: unknown, resolvedDest: string): Error {
+    const code =
+        err && typeof err === "object" && "code" in err ? String((err as NodeJS.ErrnoException).code) : "";
+    if (code === "EACCES" || code === "EPERM") {
+        const parentDir = path.dirname(resolvedDest);
+        const wrapped = new Error(
+            `Permission denied (${code}) writing backup to ${resolvedDest}. ` +
+                `Check directory ownership and write permissions for ${parentDir} (especially when running as a non-root user), ` +
+                `verify the destination path is writable, or pass --force when replacing an existing file.`
+        ) as NodeJS.ErrnoException;
+        wrapped.code = code;
+        return wrapped;
+    }
+    return err instanceof Error ? err : new Error(String(err));
+}
+
 /**
  * Creates a consistent snapshot of the live SQLite WAL database at `destPath`
  * and verifies it with `PRAGMA quick_check`.
@@ -95,19 +111,27 @@ export async function createOnlineSqliteBackup(
         throw new Error(`Backup destination already exists (${resolvedDest}); pass --force to overwrite`);
     }
 
-    fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
-    if (fs.existsSync(resolvedDest)) {
-        fs.rmSync(resolvedDest, { force: true });
-    }
-    // Pre-create with restrictive 0600 permissions before SQLite writes pages into it
-    fs.closeSync(
-        fs.openSync(resolvedDest, fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_TRUNC, 0o600)
-    );
-    fs.chmodSync(resolvedDest, 0o600);
-
     const start = Date.now();
-    await sourceDb.backup(resolvedDest);
-    fs.chmodSync(resolvedDest, 0o600);
+    try {
+        fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
+        if (fs.existsSync(resolvedDest)) {
+            fs.rmSync(resolvedDest, { force: true });
+        }
+        // Pre-create with restrictive 0600 permissions before SQLite writes pages into it
+        fs.closeSync(
+            fs.openSync(
+                resolvedDest,
+                fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_TRUNC,
+                0o600
+            )
+        );
+        fs.chmodSync(resolvedDest, 0o600);
+
+        await sourceDb.backup(resolvedDest);
+        fs.chmodSync(resolvedDest, 0o600);
+    } catch (err) {
+        throw wrapBackupPermissionError(err, resolvedDest);
+    }
 
     const checkDb = new Database(resolvedDest, { readonly: true });
     let verified: boolean;
