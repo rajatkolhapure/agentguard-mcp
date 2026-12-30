@@ -22,6 +22,12 @@ Pass `--fast` to skip theatrical delays when verifying output automatically:
 node scripts/demo.mjs --fast
 ```
 
+Pass `--json` to emit a single machine-readable JSON summary (circuit transitions, webhook `v2` HMAC verification status, and loop detection results) instead of the human-readable log output:
+
+```bash
+node scripts/demo.mjs --fast --json
+```
+
 ### Example Output
 
 ```text

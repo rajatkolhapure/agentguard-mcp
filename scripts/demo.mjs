@@ -13,6 +13,7 @@
  *
  * Flags:
  *   --fast   Skip theatrical pacing delays (useful for verification or quick checks).
+ *   --json   Print a single machine-readable JSON summary instead of human-readable logs.
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -27,7 +28,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const FAST = process.argv.includes("--fast");
+const JSON_OUT = process.argv.includes("--json");
 const pause = (ms) => new Promise((r) => setTimeout(r, FAST ? Math.min(ms, 20) : ms));
+const log = (...args) => {
+    if (!JSON_OUT) console.log(...args);
+};
 
 function getFreePort() {
     return new Promise((resolve, reject) => {
@@ -66,8 +71,13 @@ async function callMcpTool(baseUrl, name, args) {
 async function main() {
     const entryPath = path.join(REPO_ROOT, "dist", "index.js");
     if (!fs.existsSync(entryPath)) {
-        console.log("[demo] Building project first (`npm run build`)...");
-        execFileSync("npm", ["run", "build"], { cwd: REPO_ROOT, stdio: "inherit" });
+        if (JSON_OUT) {
+            console.error("[demo] Building project first (`npm run build`)...");
+            execFileSync("npm", ["run", "build"], { cwd: REPO_ROOT, stdio: ["ignore", "pipe", "inherit"] });
+        } else {
+            console.log("[demo] Building project first (`npm run build`)...");
+            execFileSync("npm", ["run", "build"], { cwd: REPO_ROOT, stdio: "inherit" });
+        }
     }
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-demo-"));
@@ -153,8 +163,8 @@ net.Socket.prototype.connect = function (...args) {
             await new Promise((r) => setTimeout(r, 75));
         }
 
-        console.log("\n=== AgentGuard MCP — 60-Second Advisory Guardrail Demo ===\n");
-        console.log(`[1/5] Server ready at ${baseUrl} (AGENTGUARD_DEV_MODE=true, SQLite demo DB)`);
+        log("\n=== AgentGuard MCP — 60-Second Advisory Guardrail Demo ===\n");
+        log(`[1/5] Server ready at ${baseUrl} (AGENTGUARD_DEV_MODE=true, SQLite demo DB)`);
         await pause(400);
 
         // Register webhook for circuit.tripped
@@ -170,11 +180,12 @@ net.Socket.prototype.connect = function (...args) {
         const whData = await whRes.json();
         assert.equal(whRes.status, 200, `Webhook registration failed: ${JSON.stringify(whData)}`);
         const whSecret = whData.webhook.secret;
-        console.log(`[2/5] Registered webhook ${whData.webhook.id} for event "circuit.tripped"`);
+        log(`[2/5] Registered webhook ${whData.webhook.id} for event "circuit.tripped"`);
         await pause(500);
 
         // Simulate agent hammering a broken upstream tool 5 times
-        console.log('\n[3/5] Agent calls failing tool "web_search" 5 times:');
+        log('\n[3/5] Agent calls failing tool "web_search" 5 times:');
+        const circuitTransitions = [];
         for (let i = 1; i <= 5; i++) {
             const res = await callMcpTool(baseUrl, "report_tool_result", {
                 tool_name: "web_search",
@@ -182,7 +193,12 @@ net.Socket.prototype.connect = function (...args) {
                 error_message: "503 Upstream Timeout",
                 response_time_ms: 820 + i * 10,
             });
-            console.log(
+            circuitTransitions.push({
+                attempt: i,
+                state: res.json.current_state,
+                failure_count: res.json.failure_count,
+            });
+            log(
                 `      failure #${i} -> state=${res.json.current_state} failures=${res.json.failure_count}`
             );
             await pause(250);
@@ -203,25 +219,26 @@ net.Socket.prototype.connect = function (...args) {
             : "";
         const hmacOk = Boolean(v2Match && expectedHmac === v2Match[1]);
         assert.equal(hmacOk, true, "Webhook v2 HMAC verification failed");
-        console.log(
-            `      webhook fired -> eventId=${delivery.headers["x-agentguard-event-id"]} v2HmacValid=${hmacOk}`
-        );
+        const eventId = String(delivery.headers["x-agentguard-event-id"] || "");
+        log(`      webhook fired -> eventId=${eventId} v2HmacValid=${hmacOk}`);
 
         // Check circuit state before retrying
         await pause(400);
         const circuitRes = await callMcpTool(baseUrl, "get_circuit_state", {
             tool_name: "web_search",
         });
-        console.log(
+        log(
             `\n[4/5] Pre-flight check: get_circuit_state("web_search") -> state=${circuitRes.json.state} retryIn=${circuitRes.json.seconds_until_half_open}s recommendation="${circuitRes.json.recommendation}"`
         );
         assert.equal(circuitRes.json.state, "OPEN");
 
         // Agent keeps looping with identical arguments -> log_checkpoint detects exact_repeat
         await pause(400);
-        console.log('\n[5/5] Agent ignores failure and retries identical "log_checkpoint" steps:');
+        log('\n[5/5] Agent ignores failure and retries identical "log_checkpoint" steps:');
         const sessionId = `demo-session-${Date.now()}`;
         let detectedLoop = false;
+        let detectedLoopType = null;
+        const loopSteps = [];
         for (let step = 1; step <= 4; step++) {
             const cpRes = await callMcpTool(baseUrl, "log_checkpoint", {
                 session_id: sessionId,
@@ -231,15 +248,43 @@ net.Socket.prototype.connect = function (...args) {
                 tool_input: { query: "status check" },
                 content: `Attempting search step ${step}`,
             });
-            if (cpRes.json.loop_detected) detectedLoop = true;
-            console.log(
-                `      step=${step} -> loop_detected=${Boolean(cpRes.json.loop_detected)} loop_type=${cpRes.json.loop_type || "none"} repeat_count=${cpRes.json.repeat_count ?? 1}`
+            const stepLoopDetected = Boolean(cpRes.json.loop_detected);
+            if (stepLoopDetected) {
+                detectedLoop = true;
+                detectedLoopType = cpRes.json.loop_type || null;
+            }
+            loopSteps.push({
+                step,
+                loop_detected: stepLoopDetected,
+                loop_type: cpRes.json.loop_type || null,
+                repeat_count: cpRes.json.repeat_count ?? 1,
+            });
+            log(
+                `      step=${step} -> loop_detected=${stepLoopDetected} loop_type=${cpRes.json.loop_type || "none"} repeat_count=${cpRes.json.repeat_count ?? 1}`
             );
             await pause(250);
         }
         assert.equal(detectedLoop, true, "Expected log_checkpoint to report loop_detected=true");
 
-        console.log("\n=== Demo complete: circuit=OPEN, webhook=delivered+verified(v2), loop=detected ===\n");
+        if (JSON_OUT) {
+            console.log(
+                JSON.stringify({
+                    circuit_state: circuitRes.json.state,
+                    seconds_until_half_open: circuitRes.json.seconds_until_half_open,
+                    circuit_transitions: circuitTransitions,
+                    webhook: {
+                        event_id: eventId,
+                        delivered: true,
+                        v2_hmac_valid: hmacOk,
+                    },
+                    loop_detected: detectedLoop,
+                    loop_type: detectedLoopType,
+                    loop_steps: loopSteps,
+                })
+            );
+        } else {
+            log("\n=== Demo complete: circuit=OPEN, webhook=delivered+verified(v2), loop=detected ===\n");
+        }
     } finally {
         proc.kill("SIGTERM");
         await new Promise((r) => proc.once("close", r));
