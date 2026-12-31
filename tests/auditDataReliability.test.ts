@@ -18,6 +18,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { getHistogramBucketRanges, getLatencyBucketIndex } from "../src/utils/latencyHistogram.js";
 import Database from "better-sqlite3";
 import db from "../src/db/schema.js";
 import { RepositoryFactory } from "../src/repositories/factory.js";
@@ -26,6 +27,25 @@ import {
     PostgresControlPlaneRepository,
     type PgQueryExecutor,
 } from "../src/repositories/postgresRepository.js";
+
+it("describes every latency column without gaps or overlapping boundaries", () => {
+    const ranges = getHistogramBucketRanges();
+    assert.equal(ranges.length, 23);
+    assert.equal(ranges[0].label, "[0, 1] ms");
+    assert.equal(ranges[1].label, "(1, 2] ms");
+    assert.equal(ranges[22].label, "> 60000 ms");
+    assert.equal(ranges[22].upperMs, Infinity);
+    for (const [i, range] of ranges.entries()) {
+        assert.equal(range.column, `h_${i}`);
+        assert.equal(range.lowerMs, i === 0 ? 0 : ranges[i - 1].upperMs);
+        assert.ok(range.upperMs > range.lowerMs);
+        assert.equal(getLatencyBucketIndex(range.lowerMs), Math.max(0, i - 1));
+        assert.equal(getLatencyBucketIndex(range.lowerMs + 0.5), i);
+        if (Number.isFinite(range.upperMs)) {
+            assert.equal(getLatencyBucketIndex(range.upperMs), i);
+        }
+    }
+});
 
 function getFreePort(): Promise<number> {
     return new Promise((resolve, reject) => {
