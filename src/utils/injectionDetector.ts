@@ -70,7 +70,7 @@ const SIGNATURE_RULES: SignatureRule[] = [
         category: "delimiter_spoofing",
         severity: "high",
         signature: "markdown_system_header",
-        pattern: /(?:^|\n)\s*#{1,4}\s*(SYSTEM\s+PROMPT|DEVELOPER\s+MESSAGE|HIDDEN\s+INSTRUCTIONS?)\s*:?/i,
+        pattern: /(?:^|\n)[ \t]*#{1,4}\s*(SYSTEM\s+PROMPT|DEVELOPER\s+MESSAGE|HIDDEN\s+INSTRUCTIONS?)\s*:?/i,
     },
     // 3. Role / persona hijacking & jailbreaks
     {
