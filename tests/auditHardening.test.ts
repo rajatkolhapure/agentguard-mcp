@@ -447,6 +447,37 @@ describe("Audit Supply Chain, Operations & Governance Hardening", () => {
             assert.equal(exportJson.latest_entry_hash, parsedOut.latest_hash);
             assert.equal(exportJson.checkpoint_anchor_hash, parsedOut.anchor_hash);
 
+            const { spawnSync } = await import("node:child_process");
+            const exportMatch = spawnSync(
+                process.execPath,
+                [
+                    "dist/utils/exportAuditHash.js",
+                    tmpDb,
+                    "--expected-hash",
+                    parsedOut.latest_hash.toUpperCase(),
+                ],
+                {
+                    env: { ...process.env, STORAGE_BACKEND: "sqlite" },
+                    encoding: "utf8",
+                }
+            );
+            assert.equal(exportMatch.status, 0);
+            const exportMatchJson = JSON.parse(exportMatch.stdout);
+            assert.equal(exportMatchJson.expected_hash_verified, true);
+            assert.equal(exportMatchJson.latest_entry_hash, parsedOut.latest_hash);
+
+            const exportMismatch = spawnSync(
+                process.execPath,
+                ["dist/utils/exportAuditHash.js", tmpDb, `--expected-hash=${"0".repeat(64)}`],
+                {
+                    env: { ...process.env, STORAGE_BACKEND: "sqlite" },
+                    encoding: "utf8",
+                }
+            );
+            assert.equal(exportMismatch.status, 1);
+            const exportMismatchJson = JSON.parse(exportMismatch.stderr);
+            assert.equal(exportMismatchJson.error, "AUDIT_HASH_MISMATCH");
+
             execFileSync(process.execPath, ["--import", "tsx", "-e", verifyTamperScript], {
                 env: {
                     ...process.env,
