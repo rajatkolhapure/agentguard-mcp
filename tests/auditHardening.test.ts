@@ -2461,4 +2461,40 @@ describe("Audit Supply Chain, Operations & Governance Hardening", () => {
             (fs as { mkdirSync: typeof fs.mkdirSync }).mkdirSync = origMkdirSync;
         }
     });
+
+    it("parses --expected-hash and verifies matching vs truncated-tail audit hashes", async () => {
+        const { parseExportAuditHashArgs, verifyExportedAuditHash } =
+            await import("../src/utils/exportAuditHash.js");
+
+        assert.deepEqual(parseExportAuditHashArgs(["./audit.db"]), {
+            dbArg: "./audit.db",
+            expectedHash: undefined,
+        });
+        assert.deepEqual(parseExportAuditHashArgs(["--expected-hash", "abc123", "./audit.db"]), {
+            dbArg: "./audit.db",
+            expectedHash: "abc123",
+        });
+        assert.deepEqual(parseExportAuditHashArgs(["--expected-hash=DEF456"]), {
+            dbArg: undefined,
+            expectedHash: "DEF456",
+        });
+        assert.throws(() => parseExportAuditHashArgs(["--expected-hash"]), /requires a SHA-256 hash/i);
+        assert.throws(() => parseExportAuditHashArgs(["--expected-hash="]), /requires a SHA-256 hash/i);
+
+        const sample = {
+            latest_entry_hash: "a".repeat(64),
+            latest_id: "aud_2",
+            latest_created_at: "2026-12-30T00:00:00.000Z",
+            checkpoint_anchor_hash: "GENESIS",
+            checkpoint_hash: null,
+            row_count: 2,
+            backend: "sqlite" as const,
+            exported_at: "2026-12-30T00:01:00.000Z",
+        };
+        assert.equal(verifyExportedAuditHash(sample, "A".repeat(64)).matched, true);
+        const mismatch = verifyExportedAuditHash(sample, "b".repeat(64));
+        assert.equal(mismatch.matched, false);
+        assert.equal(mismatch.expected_hash, "b".repeat(64));
+        assert.equal(mismatch.actual_hash, "a".repeat(64));
+    });
 });
