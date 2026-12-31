@@ -138,7 +138,8 @@ function scanString(fieldPath: string, text: string, matches: InjectionMatch[]):
     // Check single- and multi-layer percent/URL-encoded payloads (e.g., double-encoded instructions)
     if (/%[0-9a-f]{2}/i.test(text)) {
         let decodedUrl = text;
-        for (let pass = 0; pass < 3; pass += 1) {
+        let matched = false;
+        for (let pass = 0; pass < 3 && !matched; pass += 1) {
             if (!/%[0-9a-f]{2}/i.test(decodedUrl)) break;
             try {
                 const next = decodeURIComponent(decodedUrl);
@@ -147,8 +148,6 @@ function scanString(fieldPath: string, text: string, matches: InjectionMatch[]):
             } catch {
                 break;
             }
-        }
-        if (decodedUrl !== text) {
             for (const rule of SIGNATURE_RULES) {
                 if (rule.pattern.test(decodedUrl)) {
                     matches.push({
@@ -158,6 +157,7 @@ function scanString(fieldPath: string, text: string, matches: InjectionMatch[]):
                         signature: `url_encoded:${rule.signature}`,
                         excerpt: decodedUrl.slice(0, 80).replace(/[\r\n]+/g, " "),
                     });
+                    matched = true;
                     break;
                 }
             }
