@@ -2423,4 +2423,42 @@ describe("Audit Supply Chain, Operations & Governance Hardening", () => {
         assert.equal(rx.exec("# tests 215\n# pass 215\n")?.[1], "215");
         assert.equal(rx.exec("ℹ tests 215\nℹ pass 215\n")?.[1], "215");
     });
+
+    it("surfaces actionable permission hints on backup EACCES/EPERM errors without leaking env vars", async () => {
+        const os = await import("node:os");
+        const path = await import("node:path");
+        const { createOnlineSqliteBackup } = await import("../src/utils/backup.js");
+        const origMkdirSync = fs.mkdirSync;
+        const mockDb = {
+            name: ":memory:",
+            backup: async () => undefined,
+        };
+        const target = path.join(os.tmpdir(), "ag-eacces-test", "backup.db");
+
+        try {
+            for (const code of ["EACCES", "EPERM"] as const) {
+                (fs as { mkdirSync: typeof fs.mkdirSync }).mkdirSync = (() => {
+                    const err = new Error(`${code}: permission denied`) as NodeJS.ErrnoException;
+                    err.code = code;
+                    throw err;
+                }) as typeof fs.mkdirSync;
+
+                let caught: NodeJS.ErrnoException | undefined;
+                try {
+                    await createOnlineSqliteBackup(target, mockDb as never);
+                } catch (err) {
+                    caught = err as NodeJS.ErrnoException;
+                }
+                assert.ok(caught, `Expected ${code} error to be thrown`);
+                assert.equal(caught.code, code);
+                assert.match(caught.message, new RegExp(code));
+                assert.match(caught.message, /ownership/i);
+                assert.match(caught.message, /non-root/i);
+                assert.match(caught.message, /--force/);
+                assert.doesNotMatch(caught.message, /AGENTGUARD_(API|ADMIN|AUDIT)_KEY/);
+            }
+        } finally {
+            (fs as { mkdirSync: typeof fs.mkdirSync }).mkdirSync = origMkdirSync;
+        }
+    });
 });
