@@ -128,11 +128,11 @@ export function parseExportAuditHashArgs(args: readonly string[]): AuditHashCliO
     for (let i = 0; i < args.length; i += 1) {
         const arg = args[i];
         if (arg === "--expected-hash") {
-            const next = args[i + 1];
+            const next = args[i + 1]?.trim();
             if (!next || next.startsWith("-")) {
                 throw new Error("--expected-hash requires a SHA-256 hash value");
             }
-            expectedHash = next.trim();
+            expectedHash = next;
             i += 1;
             continue;
         }

@@ -2479,7 +2479,9 @@ describe("Audit Supply Chain, Operations & Governance Hardening", () => {
             expectedHash: "DEF456",
         });
         assert.throws(() => parseExportAuditHashArgs(["--expected-hash"]), /requires a SHA-256 hash/i);
+        assert.throws(() => parseExportAuditHashArgs(["--expected-hash", "   "]), /requires a SHA-256 hash/i);
         assert.throws(() => parseExportAuditHashArgs(["--expected-hash="]), /requires a SHA-256 hash/i);
+        assert.throws(() => parseExportAuditHashArgs(["--expected-hash=   "]), /requires a SHA-256 hash/i);
 
         const sample = {
             latest_entry_hash: "a".repeat(64),
