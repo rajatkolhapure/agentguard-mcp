@@ -135,26 +135,32 @@ function scanString(fieldPath: string, text: string, matches: InjectionMatch[]):
 
     runRulesOnText(fieldPath, text, matches);
 
-    // Check single-pass percent/URL-encoded payloads (e.g., ignore%20all%20previous%20instructions)
+    // Check single- and multi-layer percent/URL-encoded payloads (e.g., double-encoded instructions)
     if (/%[0-9a-f]{2}/i.test(text)) {
-        try {
-            const decodedUrl = decodeURIComponent(text);
-            if (decodedUrl !== text) {
-                for (const rule of SIGNATURE_RULES) {
-                    if (rule.pattern.test(decodedUrl)) {
-                        matches.push({
-                            field: fieldPath,
-                            category: "obfuscated_injection",
-                            severity: "critical",
-                            signature: `url_encoded:${rule.signature}`,
-                            excerpt: decodedUrl.slice(0, 80).replace(/[\r\n]+/g, " "),
-                        });
-                        break;
-                    }
+        let decodedUrl = text;
+        for (let pass = 0; pass < 3; pass += 1) {
+            if (!/%[0-9a-f]{2}/i.test(decodedUrl)) break;
+            try {
+                const next = decodeURIComponent(decodedUrl);
+                if (next === decodedUrl) break;
+                decodedUrl = next;
+            } catch {
+                break;
+            }
+        }
+        if (decodedUrl !== text) {
+            for (const rule of SIGNATURE_RULES) {
+                if (rule.pattern.test(decodedUrl)) {
+                    matches.push({
+                        field: fieldPath,
+                        category: "obfuscated_injection",
+                        severity: "critical",
+                        signature: `url_encoded:${rule.signature}`,
+                        excerpt: decodedUrl.slice(0, 80).replace(/[\r\n]+/g, " "),
+                    });
+                    break;
                 }
             }
-        } catch {
-            /* ignore malformed percent-encoding */
         }
     }
 
