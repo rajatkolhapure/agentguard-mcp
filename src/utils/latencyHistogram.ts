@@ -39,6 +39,17 @@ export const LATENCY_HISTOGRAM_UPSERT_UPDATE_PG_SQL: string = LATENCY_HISTOGRAM_
     (c) => `${c} = call_log_hourly_rollup.${c} + EXCLUDED.${c}`
 ).join(",\n                ");
 
+/** Lower bounds are exclusive except for zero. Finite upper bounds are inclusive. */
+export function getHistogramBucketRanges() {
+    return LATENCY_HISTOGRAM_COLUMNS.map((column, index) => {
+        const lowerMs = index === 0 ? 0 : LATENCY_HISTOGRAM_BOUNDS_MS[index - 1];
+        const upperMs = LATENCY_HISTOGRAM_BOUNDS_MS[index] ?? Infinity;
+        const label =
+            upperMs === Infinity ? `> ${lowerMs} ms` : `${index === 0 ? "[" : "("}${lowerMs}, ${upperMs}] ms`;
+        return { column, lowerMs, upperMs, label };
+    });
+}
+
 export function getLatencyBucketIndex(responseTimeMs: number | null | undefined): number {
     if (responseTimeMs === null || responseTimeMs === undefined) return -1;
     if (!Number.isFinite(responseTimeMs) || responseTimeMs < 0) return -1;
